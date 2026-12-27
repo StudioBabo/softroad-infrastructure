@@ -1,0 +1,30 @@
+# Agent and workstation state
+.hermes/
+.venv/
+__pycache__/
+*.retry
+*.log
+
+# Secrets and local configuration (commit examples only)
+.env
+.env.*
+!.env.example
+*.local
+*.local.*
+secrets/
+.ssh/
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+.vault_pass*
+
+# Generated state and private recovery data
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+backups/
+*.dump
