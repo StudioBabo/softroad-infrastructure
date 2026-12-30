@@ -4,7 +4,7 @@ Specifications and infrastructure as code for the shared Softroad application pl
 
 ## Status
 
-GitHub Spec Kit **1.2.6** is initialized with the Hermes integration and Bash scripts. The [constitution](.specify/memory/constitution.md) is the generated template, not adopted policy. No infrastructure is provisioned by this repository.
+GitHub Spec Kit **1.2.6** is initialized with the Hermes integration and Bash scripts. The [constitution](.specify/memory/constitution.md) defines the owner-only adoption evidence and authorization rules. The [shared platform specification](specs/001-shared-platform/spec.md) is the first feature draft. No infrastructure is provisioned by this repository.
 
 ## Working method
 
