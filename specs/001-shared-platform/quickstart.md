@@ -1,0 +1,194 @@
+# Quickstart: Validate the shared platform
+
+**Plan**: [plan.md](./plan.md) | **Status**: Interface for implementation. No scenario below has been
+run, and the commands do not exist yet.
+
+All scenarios use disposable virtual machines, synthetic applications and synthetic secrets. Never
+run them against the VPS, the production names, the real registry or real storage. Scenarios marked
+**Owner** also need a later run by Amos with real services before reliance.
+
+## Prerequisites
+
+- A workstation with Git, Python 3.13, OpenSSH, `age` and a virtual machine tool
+- Two clean Debian 13 machines: the *replica* (2 cores, 8 GB, 93 GiB) and an independent *restore* target
+- A test OIDC issuer, a synthetic Git repository and simulated GitHub responses from `tests/contract`
+- Two spare FIDO2 keys for signature tests. A software key is used only to prove rejection
+- Local S3-compatible storage with Object Lock for development. It does not prove a provider
+
+```sh
+python3 -m venv .venv && . .venv/bin/activate
+pip install --require-hashes -r requirements-dev.txt
+pytest tests/unit tests/contract
+ansible-lint ansible/
+bin/softroad-replica up --config tests/replica/example.yml
+```
+
+Expected: all tests pass without network access to GitHub or any private value.
+
+## Q1 — Owner records
+
+```sh
+pytest tests/contract/test_records.py
+git ls-tree -r -z --full-tree <synthetic-commit> -- .github deploy scripts | sha256sum
+```
+
+- Both hardware keys are accepted. Every invalid case in
+  [owner-records.md](./contracts/owner-records.md#acceptance-tests) is denied.
+- The revision equals the [test vector](./contracts/release-authorization.md#automation-revision).
+- Planted synthetic secrets do not appear in Git, output or evidence.
+- **Owner**: enroll the real keys and compare fingerprints offline.
+
+## Q2 — Release authorization
+
+```sh
+pytest tests/contract/test_authorization.py
+pytest tests/replica/test_release_path.py
+```
+
+- One synthetic digest passes development and production without a second approval.
+- Every denial in [release-authorization.md](./contracts/release-authorization.md#acceptance-tests)
+  leaves both live versions unchanged.
+- A re-run with the owner's `actor_id` is denied. A changed helper is denied until a new grant exists.
+- **Owner**: repeat with a real token on isolated staging.
+
+## Q3 — Isolation
+
+```sh
+pytest tests/replica/test_isolation.py --report evidence/isolation.json
+```
+
+- The report lists allowed and denied results for each account, container and release key.
+- Any unexpected access fails the run. SecOps reviews the report independently.
+- **Owner**: verify that no agent has repository, package, device, session or release authority
+  before adding any deployment credential. Repeat after each access change.
+
+## Q4 — Routing
+
+```sh
+pytest tests/replica/test_routing.py
+```
+
+- Each name serves only its assigned version, including `/c/<synthetic-uuid>`.
+- HTTP keeps host and path when redirected. Development sends `noindex`.
+- Unknown names and the bare address serve no application. A stopped container never falls back.
+- Header and cache results match the application contract.
+- **Owner**: complete DNS, certificate and outside port checks before exposure.
+
+## Q5 — Capacity
+
+```sh
+bin/softroad-capacity check tests/replica/proposals/within-limit.json
+bin/softroad-capacity check tests/replica/proposals/at-warning.json
+bin/softroad-capacity check tests/replica/proposals/cpu-too-large.json
+bin/softroad-capacity check tests/replica/proposals/no-measurements.json
+pytest tests/replica/test_development_load.py --duration 30m
+```
+
+- Results are `ADMIT`, `ADMIT-WARN` at exactly 30% free, `BLOCK` naming CPU, and `BLOCK` naming
+  missing data. Exactly 25% free is not blocked; anything less is.
+- Representative development load runs at its limits for 30 minutes alongside production. Production
+  checks and new owner logins succeed every minute.
+- At least 25% of CPU, memory and disk remains free during a backup and overlapping release.
+- **Owner**: replace planning values with measurements from the selected VPS.
+
+## Q6 — Preview, rollback and holds
+
+```sh
+bin/softroad-decide preview --pr 42 --head <synthetic-commit>
+bin/softroad-decide redeploy --target production --reference <synthetic-reference> --kind rollback
+pytest tests/replica/test_races_and_holds.py
+```
+
+- A preview works only for the signed head and only in development. The next release replaces it.
+- A rollback works only for a version that previously succeeded on that target.
+- A hold set at any point blocks new work. Runs created before `resume` stay rejected.
+- Killing the runner, verifier or executor produces a recorded result, never a silent retry.
+
+## Q7 — Change and drift
+
+```sh
+bin/softroad-plan <commit>
+bin/softroad-decide platform-change --commit <commit> --preview <hash>
+bin/softroad-apply <commit> --decision <id>
+bin/softroad-verify <commit>
+```
+
+- Missing, expired, reused or mismatched decisions stop before any change.
+- The second preview reports zero changes.
+- Introduced drift is reported and blocks changes, but is not repaired.
+- A bad SSH rule is reverted automatically.
+
+## Q8 — Rebuild gate
+
+```sh
+bin/softroad-rebuild-gate tests/recovery/evidence-complete.json
+pytest tests/recovery/test_rebuild_gate.py
+pytest tests/recovery/test_clean_rebuild.py
+```
+
+- Complete evidence prints `READY FOR OWNER DECISION`. It performs no action.
+- Each missing or expired item prints `NO-GO` and its name.
+- A clean rebuild passes service and isolation checks, and its second run changes nothing.
+- **Owner**: rehearse with private inputs on an independent target no more than 30 days before use.
+
+## Q9 — Backup and restore
+
+```sh
+pytest tests/recovery/test_backup.py
+bin/softroad-restore --target restore --version <synthetic-version-id>
+```
+
+- The host credential cannot read, delete or unlock a copy.
+- The independent integrity check finds a missing, altered or insufficiently locked copy.
+- A hidden or overwritten object is restored from its original version.
+- A corrupt newest copy is reported, and the next copy is evaluated against 24 hours.
+- Old grants and decisions fail after a restore. The spare recovery key works.
+- **Owner**: repeat with the chosen provider and record copy age and elapsed time.
+
+## Q10 — Timed total loss
+
+Start the timer when the outage is detected. Do not use the original host.
+
+1. Provision the restore target and transfer synthetic private inputs.
+2. Apply the approved commit and restore the newest valid copy.
+3. Issue new test grants and redeploy both environments.
+4. Stop the timer only after service and isolation checks pass.
+5. Add separately measured provider, DNS and certificate time.
+
+Pass: no more than 24 hours, with state no more than 24 hours old at the time of loss.
+**Owner**: complete once at the alternative provider before reliance.
+
+## Q11 — Alerts
+
+| Simulated event | Limit to both destinations |
+|---|---:|
+| Replica off or one origin failing | 10 min |
+| Failed backup | 30 min |
+| Missed backup | 30 min after deadline |
+| Capacity at 30% free or less | Next check plus 10 min |
+| Certificate with fewer than 21 days left | Next daily check |
+
+Repeat with one destination unavailable; the other must be reached within five minutes. Repeat
+with a maintenance window that ends while a check still fails. **Owner**: use the real service and
+destinations.
+
+## Q12 — Operations review
+
+- Rehearse every required runbook in [operations.md](./contracts/operations.md#incident).
+- Prove log limits of 14 days and 1 GiB with synthetic volume.
+- Show that overdue support, drift, grant and compliance reviews alert.
+- Search all evidence for secrets, addresses, item data and container IDs.
+
+## Evidence
+
+| Field | Example |
+|---|---|
+| Scenario and environment | `Q3`, `replica` |
+| Platform commit | `3333333333333333333333333333333333333333` |
+| UTC time | `2027-01-15T10:00:00Z` |
+| Expected and actual result | `production read denied`; `permission denied` |
+| Result | `passed`, `failed`, `blocked` or `not run` |
+| Limits | `synthetic issuer; provider storage not tested` |
+
+A replica result never counts as proof for the live platform. Production reliance requires every
+**Owner** item, resolved SecOps findings and separate signed decisions.
