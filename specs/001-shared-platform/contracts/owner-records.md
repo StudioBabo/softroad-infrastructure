@@ -112,7 +112,9 @@ Common fields: `schema` (`softroad.decision/v1`), `decision_id` (random UUID), `
 | `destructive` | exactly one named operation and object, host ID, evidence-set hash, point of no return, window | End of window, at most 24 hours |
 | `record` | subject, revision, text of an approval, classification or risk acceptance, review date | Not executable |
 
-- A decision is consumed when execution starts, even if that execution fails.
+- `preview` and `redeploy` decisions are consumed at authorization (V12), even if the final
+  check at V13 denies execution. Other executable decisions are consumed when execution starts,
+  even if it fails. Amos withdraws any unused superseded decision before signing a replacement.
 - Any difference between scope and actual request is a denial. There is no partial match.
 - `destructive` and `platform-change` cannot be combined. A platform change whose preview contains
   a deletion of persistent data, a volume, a backup or the last access path is refused.

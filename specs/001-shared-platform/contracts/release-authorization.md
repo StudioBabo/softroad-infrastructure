@@ -14,7 +14,7 @@ FR-005, FR-008, FR-010–012. **Interface version: `v1`.**
 | Owner signature (hardware key, PIN and touch) | Grants, previews, redeploys, resuming after a hold | — |
 | GitHub OIDC issuer | Which repository, commit, workflow, event, account, run and attempt is calling | Whether the call is allowed |
 | Public Git objects and refs of the application repository | Content of the calling commit, current `main`, current PR head | Approval |
-| GitHub REST API | Run and job results, PR state | Approval |
+| GitHub REST API | Run and job results, PR state, merger identity and effective public rule state | Owner approval or undisclosed bypass membership |
 | Host ledger | What was authorized, used and deployed before | — |
 | Deployment SSH key, registry token, image tag, workflow output | Transport and registry access only | Any authorization |
 
@@ -87,8 +87,10 @@ check and reason go to the host journal and the owner alert.
 
 The automation revision covers workflows and all helpers, tools and dependency pins used by jobs
 with write, OIDC or deployment authority. Include their transitive executable inputs under the
-approved paths or pin external tools by immutable reference there. Reject unknown or mutable
-privileged inputs. Ordinary application-only commits do not change the revision.
+approved paths or pin external tools by immutable reference there. Review and CI policy must
+reject unknown or mutable privileged inputs before grants are issued. A tree hash detects a changed
+reference, not a changed tool behind an unchanged reference. Ordinary application-only commits do
+not change the revision.
 
 ```sh
 git ls-tree -r -z --full-tree <commit> -- .github deploy scripts | sha256sum
@@ -157,7 +159,7 @@ has verified the grant.
 | V8 | `git ls-remote` shows `main` at `sha`; owner merge evidence below is valid | `STALE` or `EVIDENCE` |
 | V9 | REST run record matches ID, path, event, commit and attempt. `actor` and `triggering_actor` are both the owner. The run was created after the last hold was lifted. For `release`, every job the grant requires concluded `success` | `EVIDENCE` |
 | V10 | Operation rules below | `EVIDENCE` or `STALE` |
-| V11 | Grant limits and target disk reserve pass, and the trusted local capacity report for host and target is current (at most one minute old), complete and `OK` or `WARN` for every resource. Deny `BLOCK` or `UNKNOWN` for every operation | `POLICY` |
+| V11 | Grant limits and target disk reserve pass, and the trusted local capacity report for host and target is current (at most 120 seconds from measurement, allowing reporting delay but never a known sampling gap), complete and `OK` or `WARN` for every resource. Deny `BLOCK` or `UNKNOWN` for every operation | `POLICY` |
 | V12 | In one ledger transaction, record the authorization and consume the run, token ID and any owner decision | `REPLAY` |
 | V13 | Holding the target's execution lock, repeat V2, V6, V8 and V11 immediately before execution. Count this request once. For production, also repeat V10. On denial record `not_started` and keep the request consumed | Class of the failed check |
 

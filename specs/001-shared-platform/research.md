@@ -195,6 +195,11 @@ versions and checksums.
 
 These are test obligations, not open design choices:
 
+- on an isolated owner-controlled fixture, verify a bypass-list edit changes the public rule's
+  `updated_at` and invalidates old evidence. Test indirect membership changes separately; the timestamp
+  does not prove team membership. Block enablement if access changes cannot be reliably controlled;
+- measure API use for both targets including repeated checks, pagination and errors against the
+  shared anonymous hourly limit;
 - confirm the claims in a real token from `deploy.yml`, both when called and when dispatched;
 - confirm that containers have no outbound route while published ports still work;
 - confirm that container logs reach the host journal and follow its retention limits;

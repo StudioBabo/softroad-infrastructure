@@ -157,7 +157,8 @@ any ──missing or invalid sample──> UNKNOWN ──valid samples──> wo
 
 | Field | Rule |
 |---|---|
-| `object`, `version_id`, `uploaded_at` | From storage |
+| `object`, `version_id`, `uploaded_at` | From provider metadata; require an exact match to the archive version named by the receipt |
+| `receipt_object`, `receipt_version` | Separately locked under `receipts/<host-id>/`. B reads only receipts and provider metadata, never archive bytes |
 | `snapshot_at` | From the receipt; compared with `uploaded_at` and, in C3, with the manifest and content |
 | `platform_commit`, `ledger_epoch` | From the manifest |
 | `sha256`, `size`, `method_fingerprint` | From the receipt; compared with storage and the approved value |

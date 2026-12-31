@@ -92,8 +92,9 @@ No exception is requested.
 3. Cover privileged workflows, helpers, tools and their pins in the automation revision. Keep app
    inputs in merge review, never executing them in write or deployment jobs. The application must
    align its contract and restrict OIDC to deployment callers and their called jobs (A3, A12–A14).
-4. D10 remains open. SecOps must assess the checker's identity, information exposure and whether
-   in-memory verification triggers the restored-copy cleanup rule. No assumption of an exemption.
+4. D10 remains open. Before live use, Amos must record the scope of checker access and the
+   cleanup interpretation in [D10](./contracts/recovery.md#open-decision-d10). No exemption is assumed.
+   Use synthetic fixtures only until the decision; do not provision a checker identity or key.
 5. Check current capacity at admission and again before execution. Missing or blocked capacity
    denies deployment independently of manual holds. This check does not authorize load shedding.
 
@@ -110,7 +111,7 @@ No exception is requested.
 | Container escape in development | Rootless account, own file system, limits and network rules | Shared kernel vulnerability |
 | Host root compromised | Off-host locked backups, outside monitoring, rebuild on a new host | Full control of both environments until detected |
 | Compromised host reports false backup success | Checks of every copy outside the host, last-good age, weekly deeper check and restore tests | Well-formed false data; with option B also unreadable content until the next restore test, up to 90 days |
-| Backup checker broken or compromised | Read-only access, silence alert and weekly comparison by Amos | False `OK` for up to 7 days; with option A, disclosure of host backup content |
+| Backup checker broken or compromised | Read-only access, silence alert and weekly comparison by Amos | Weekly checks cover storage discrepancies only. A false readability result can persist until a restore (up to 90 days); option A exposes retained host backups if compromised |
 | Backup storage account compromised | Compliance lock and client-side encryption | New uploads could be disrupted |
 | GitHub, registry or DNS unavailable | Fail closed; running versions stay up | No releases; recovery may miss its limit |
 

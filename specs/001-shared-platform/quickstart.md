@@ -54,7 +54,10 @@ pytest tests/replica/test_release_path.py
   incomplete history and missing capacity. Repeat with protection or capacity lost just before execution.
 - Verify that only the eligible callers and deploy job can obtain deployment identity. Check that
   no privileged job runs application code, package hooks or tests. Verify the pinned helper set.
-- **Owner**: repeat with a real token on isolated staging.
+- **Owner**: repeat with a real token on isolated staging. On a disposable repository, confirm
+  that a bypass-list edit changes `updated_at`, invalidates the grant and denies a queued request.
+  Rehearse a team membership change without assuming a rule timestamp change. Require separation
+  and denial evidence before enablement. Record request use against the anonymous API budget.
 
 ## Q3 — Isolation
 
@@ -115,7 +118,11 @@ pytest tests/replica/test_races_and_holds.py
 ```
 
 - A preview works only for the signed head and only in development. The next release replaces it.
-- A rollback works only for a version that previously succeeded on that target.
+- A rollback works only for a version that previously succeeded on that target. Trigger a capacity
+  denial before and after decision consumption. Follow [owner recovery](./contracts/operations.md#owner-recovery-after-a-capacity-denial):
+  no bypass or replay, fresh decision and run after clearance, actual wait included in the outage budget.
+  Test the incident path when time is insufficient. With one-minute sampling, verify a delayed
+  report at 120 seconds and rejection above that age. Known gaps or `BLOCK` always deny.
 - A hold set at any point blocks new work. Runs created before `resume` stay rejected.
 - Killing the runner, verifier or executor produces a recorded result, never a silent retry.
 
@@ -166,7 +173,13 @@ bin/softroad-restore --target restore --version <synthetic-version-id>
 - A hidden or overwritten object is restored from its original version.
 - A corrupt newest copy is reported, and the next copy is evaluated against 24 hours.
 - Old grants and decisions fail after a restore. The spare recovery key works.
-- The weekly check finds a copy that a faulty checker wrongly accepted.
+- The weekly check catches a storage mismatch. A correctly stored but unreadable archive can pass
+  that check. Simulate a false C3 success and require the independent restore to catch the failure.
+- With synthetic storage, allow B to read receipts and version metadata but deny archive bodies,
+  including ranged and older-version reads. Disable the checker independently of the VPS and verify
+  loss of access, failed evidence and an external silence alert. No live checker before D10.
+- For A, require proof of per-check isolation, no swap, disk writes, dumps or snapshots and no
+  residual plaintext. An unsupported control blocks A. Record C3 separately from a full restore.
 - **Owner**: decide [D10](./contracts/recovery.md#open-decision-d10), then repeat with the chosen provider and
   checker. Record copy age and elapsed time.
 

@@ -120,6 +120,20 @@ therefore keep the weekly review; an overdue review alerts.
 Review compliance at least every 90 days and after each incident or rebuild. Repeat all access
 denial tests after changes to accounts, settings or credentials, before lifting the hold.
 
+## Owner recovery after a capacity denial
+
+A capacity denial blocks even a signed rollback. Keep the current version running if healthy;
+never bypass the verifier. Amos checks the journal, remaining outage budget and actual resource
+pressure. Restore telemetry if missing. Reduce development load only under the appropriate grant
+or separately authorized owner action. Do not remove rollback data to make room.
+
+Wait for valid measurements and normal clearance (`BLOCK` to `WARN` requires at least 15
+consecutive qualifying minutes). Recheck health, target limits, isolation and holds. A V13 denial
+consumed the decision. Discard the old request, verify consumption, invalidate any unused decision,
+then sign a fresh one for the proven digest and use a new run. Existing holds require their own
+resume checks. If clearance and rollback cannot fit, escalate immediately to the incident plan;
+never treat the disaster recovery target as additional maintenance time.
+
 ## Incident
 
 1. Amos may isolate the host, stop services, revoke access or preserve evidence immediately. He may

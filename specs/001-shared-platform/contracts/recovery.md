@@ -35,8 +35,10 @@ small enough for this.
    verification key only if Amos chooses option A in [the open decision](#open-decision-d10).
 4. Upload under `host/<host-id>/<UTC time>-<random>.tar.age` with a SHA-256 checksum that the storage
    service verifies.
-5. After the archive is confirmed, upload a small receipt with slot, snapshot start, size, SHA-256 and
-   method fingerprint. An archive without a receipt is incomplete.
+5. After storage confirms the archive, write a locked receipt under the separate prefix
+   `receipts/<host-id>/<UTC time>-<random>.json`. Bind the exact archive key and version ID,
+   slot, snapshot start, size, SHA-256 and method fingerprint. Never include payload content.
+   Missing, mismatched or ambiguous receipts do not count.
 6. Report failure at once. After a failure, retry after 15 and 30 minutes, then hourly until the next
    slot. Every attempt takes a new snapshot and writes a new object.
 
@@ -47,11 +49,13 @@ Storage requirements:
 
 - a provider and account independent of the VPS and its provider;
 - S3-compatible storage with versioning and Object Lock in **compliance** mode, default 30 days;
-- a host credential limited to writing new objects under its own prefix. No read, delete, retention
-  or bucket permission;
+- a host credential limited to new writes under its own `host/<host-id>/` and `receipts/<host-id>/`
+  prefixes. No read, delete, retention or bucket permission;
 - a separate owner-only read credential, never on the host, used for restores and the weekly check;
-- a third identity for the backup checker, subject to D10. It can list and read versions and locks under
-  `host/` only. It cannot write, delete, or read the private rebuild inputs.
+- after D10 only, a checker identity limited to this host's receipts and provider metadata for
+  exact archive versions (time, checksum, size and lock). Only A can also read archive bytes.
+  If the provider cannot expose the required metadata without body access, B is unavailable with
+  that provider. Neither option permits writes, deletion, changes to locks or private input access.
 
 **The host never holds a recovery key, verification private key or storage read credential.**
 
@@ -92,10 +96,17 @@ the specification excludes. If only a server is suitable, the specification must
 - It sends `OK` to the outside monitor only if the last slot past its deadline has a good copy **and**
   last-good age is at most 13 hours. Otherwise it sends `FAIL`. An unreadable store is `FAIL`.
 - Its signal address is unknown to the host. A success message from the host never resets the age.
-- With option A it treats every archive as hostile input: fixed size limits, no links or paths outside
-  the archive, and outbound access only to storage and the monitor. It decrypts in memory only, writes no
-  plaintext to disk and reports only times, counts and results.
+- Under A, run each content check in a separate, short-lived isolated process. Require a runtime
+  that prevents disk writes, swap, core dumps and memory snapshots, retains no plaintext after exit
+  and exports only times, counts and results. Treat archives as hostile: enforce size limits, reject
+  unsafe paths and links, and restrict outbound access to storage and the monitor. C3 never counts
+  as a restore. If any control is absent or unproven, do not decrypt.
 - It never changes, repairs or deletes a copy.
+- **Disable from outside the VPS:** Amos revokes the storage identity, disables the schedule and
+  grant, terminates outstanding runs and revokes verification-key access if applicable. Confirm
+  access denial and the external silence alert. Mark new copies unchecked. If compromise is
+  suspected, preserve evidence and assess all retained copies readable with that key. Re-enable
+  only after owner authorization, fresh credentials, failure tests and any required restore.
 
 ### Deadlines
 
@@ -128,20 +139,22 @@ credential:
 4. compare the fingerprint and recipient list with the approved platform commit;
 5. confirm that the monitor has no unexplained gap of more than 20 minutes.
 
-Any difference is a backup failure. This limits an undetected fault in the checker to about seven days.
+Any difference is a backup failure. The seven-day interval covers detectable storage discrepancies,
+not readability. The weekly check never decrypts. If a checker falsely reports that an unreadable
+archive opens, the fault could escape detection until a full restore, up to 90 days later. A restore
+proves only the copy actually tested.
 
 ## Open decision D10
 
-The checker needs trust that no approved document grants yet. **Relying on the platform is blocked, and
-the 24-hour recovery point is reported as `not demonstrated`, until** Amos signs a `record` naming one
-option, SecOps has reviewed it and its failure tests pass.
+Until Amos decides, create no live checker account, credential or key. Use synthetic storage for
+C1–C2 development only. **Reliance is blocked and the 24-hour recovery point is `not demonstrated`**
+until Amos signs a `record` naming one option, SecOps reviews its controls and failure tests pass.
+A decision does not authorize provisioning or replace the separate standing grant and C4 evidence.
 
-Both options need a new off-host account with automated read access to encrypted copies or their metadata.
-
-| | Option A: check each copy's content (recommended) | Option B: no automated decryption |
+| | Option A: check each copy's content (conditional recommendation) | Option B: no automated decryption |
 |---|---|---|
-| New authority | An online verification key that can open host backups | None beyond the checker's storage access |
-| What it could expose | Grants, decisions, release history and operating evidence. No app data, credentials or private rebuild inputs | Object names, times and sizes; encrypted content if metadata access cannot be separated |
+| New authority | Archive read access and a separate online verification key | Read only receipts and provider metadata, never archive bodies |
+| What it could expose | All retained host backups encrypted to that key, including grants, decisions and release history. No browser inventory, credentials or private rebuild inputs | Object names, versions, timestamps, sizes, checksums, lock and method metadata |
 | Each copy | C1, C2 and C3 | C1 and C2; C3 is `not run` |
 | 24-hour evidence | Age and readability as of the last successful check, not proof of recovery-key access | **Copy age only**. Usable content is inferred between restore tests |
 | Extra owner work | Rotate the key; include it in access reviews | Accept the remaining risk in a signed record with a review date |
@@ -149,8 +162,10 @@ Both options need a new off-host account with automated read access to encrypted
 - The verification key is separate from both recovery keys, exists only in the checker's secret store
   and never opens the private rebuild inputs. Adding, changing or removing it requires a new restore test.
 - With option B, "good copy" means C1 and C2 only. Every report must state that limit.
-- SecOps must confirm that the short in-memory check in option A is not a "restored copy" that needs a
-  cleanup authorization each time (FR-015). If it is, option A needs a constitution amendment.
+- For A, Amos must record the interpretation of Principle V and FR-015: C3 is transient verification,
+  not a restored copy, only under **all** [isolation conditions](#backup-checker). If the service cannot
+  guarantee them or the interpretation is not accepted, A is blocked under this constitution.
+  Changing that rule requires a reviewed amendment. C4 still needs explicit cleanup authorization.
 - Agents receive no checker account, key, result store or signal address.
 
 ### Expiry
