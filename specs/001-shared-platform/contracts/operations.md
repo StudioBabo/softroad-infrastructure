@@ -71,8 +71,10 @@ Alert rules:
   failed health checks, 30 minutes for failed or missed backups. Escalation does not extend them.
 - Each alert names the service, start time, impact and first action, with a link to the runbook. It
   contains no secrets, item data, container IDs or private addresses.
-- Backup alerts start at the first failure or missed deadline and do not depend on a message from the host
-  or checker. See [deadlines](./recovery.md#deadlines).
+- Start the backup delivery clock at the first failed attempt or missed verification deadline,
+  whichever comes first. Retries never restart that clock or cancel the original notification,
+  even on success. Detect silence independently of the host and checker. At 24 hours of last-good
+  age, record a recovery-point breach, not a warning. See [deadlines](./recovery.md#deadlines).
 - A capacity alert clears only under the [clearing rules](./host-boundary.md#runtime-states). A backup alert
   clears only when a newer good copy exists.
 - Maintenance suppresses only named checks for a fixed window. Unresolved checks alert when it ends.

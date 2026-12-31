@@ -164,8 +164,10 @@ latest sample without averaging.
 - The waiting time applies only to clearing. One evaluation below the clearing value restarts the count.
 - `UNKNOWN` blocks admission and never clears an alert. After valid samples return, use the state from
   before the gap or the newly measured state, whichever is worse. Alert after three missing samples.
-- The clearing values and 15 minutes are proposals for Ops to confirm. The entry values are not delayed
-  by them. A sudden CPU load still needs up to five minutes to show fully in the five-minute average.
+- On a gap, retain the last known severity, reset the clearing count and rebuild the CPU window
+  from consecutive valid samples. A prior `BLOCK` must still clear through `WARN`.
+- Apply thresholds immediately to the calculated metric. Retain individual one-minute samples
+  with the rolling results for peak assessment. Short saturation can be hidden by the average.
 
 ### Effect
 
@@ -193,7 +195,10 @@ Pass only if all of these hold:
 
 1. at least 25% remains for every resource at every evaluation, for the host and the production file
    system;
-2. every production check and owner login succeeds;
+2. every production check and owner login succeeds, with no production health regression.
+   Before the run, record a production-only baseline at the same peak traffic and agree latency
+   and error-rate limits. Compare each minute, including short CPU peaks. Missing baseline,
+   missing samples or a breach fails the test even if the rolling CPU reserve passes;
 3. production reports the new version after the deployment and the **previous version after rollback**;
 4. the backup completes before its deadline and its copy passes every required check;
 5. the activities really overlapped, as shown by their start and end times. Otherwise repeat the test.

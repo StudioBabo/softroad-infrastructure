@@ -134,6 +134,8 @@ One per resource: CPU, memory, and space and inodes for each file system. Rules 
 |---|---|
 | `usable`, `remaining` | Integers. CPU `remaining` uses the five-minute average |
 | `state` | `OK`, `WARN`, `BLOCK` or `UNKNOWN` |
+| `last_known_state` | Preserve the last valid severity across missing samples; no prior state means admission stays blocked until a complete valid window exists |
+| `cpu_samples` | Timestamped one-minute values retained with rolling results for peak review; never fill gaps with zero |
 | `entered_at`, `clear_count` | `clear_count` returns to 0 after any value below the clearing limit or any gap |
 
 ```text

@@ -96,7 +96,9 @@ pytest tests/replica/test_combined_load.py --duration 30m
 - Results are `ADMIT`, `ADMIT-WARN` at exactly 30% free, `BLOCK` naming CPU, and `BLOCK` naming
   missing data. Exactly 25% free is not blocked; anything less is.
 - Warnings and blocks start at the first evaluation. They clear only after 15 good evaluations in a row,
-  and a gap restarts the count.
+  and a gap restarts the count. Insert a gap after 14 clearing samples under `BLOCK`: require a
+  fresh CPU window and the full clearing sequence. Verify that a one-minute saturation peak is
+  retained and a production health regression fails the test despite an acceptable rolling average.
 - The [combined load test](./contracts/host-boundary.md#combined-load-test) overlaps 30 minutes of maximum
   mixed development load with production peak, a backup, a deployment and a rollback.
 - At least 25% of CPU, memory, space and inodes remains at every evaluation. Production checks and new
@@ -193,9 +195,12 @@ Pass: no more than 24 hours, with state no more than 24 hours old at the time of
 | Capacity at 30% free or less, or below 25% | 10 min after the first evaluation |
 | Certificate with fewer than 21 days left | Next daily check |
 
-Repeat with one destination unavailable; the other must be reached within five minutes. Repeat
-with a maintenance window that ends while a check still fails. **Owner**: use the real service and
-destinations.
+Fail an attempt, retry and succeed before the alert deadline. Verify delivery within 30 minutes of
+that first failure and retain the failure record. For a missed verification, time from the original
+slot deadline. At 24 hours since the last good snapshot start, assert a recorded breach.
+Repeat with one destination unavailable or unacknowledged; the independent second destination must
+be reached within five minutes. Repeat with maintenance ending while a check still fails.
+**Owner**: use the real service and destinations.
 
 ## Q12 — Operations review
 
