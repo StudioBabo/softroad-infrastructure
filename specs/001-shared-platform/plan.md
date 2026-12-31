@@ -1,6 +1,6 @@
 # Implementation Plan: Shared Softroad application platform
 
-**Branch**: `plan/shared-platform` | **Date**: 2026-12-30 | **Spec**: [spec.md](./spec.md)
+**Branch**: `plan/shared-platform` | **Date**: 2026-12-30, revised 2026-12-31 | **Spec**: [spec.md](./spec.md)
 
 **Input**: Merged specification at `0706f45754ee95253f6bc901e3ab21e0fbc6786f`
 
@@ -12,7 +12,8 @@ host. Approval of this plan authorizes no live action, purchase or grant.
 Run Workshop Inventory's development and production environments on one Debian server, defined
 entirely in this repository. Amos applies changes himself, using signed one-time decisions. The
 platform can be rebuilt on another host from a commit, encrypted private inputs and a protected
-backup.
+backup. Every backup copy is checked outside the host. How far that check may go is an open owner
+decision, [D10](./contracts/recovery.md#open-decision-d10), which blocks reliance on the platform.
 
 The central part is a **release verifier on the host**. For each deployment it combines three
 independent facts: a standing grant signed by Amos's hardware key, an identity token signed by
@@ -61,7 +62,7 @@ unattended change; GitHub Free features only; at most 60 unauthenticated GitHub 
 **Scale/Scope**: One owner, one application, two environments, a few releases per day. A second
 application needs a new admission check; CPU is the limiting resource
 
-No technical clarification remains open. Facts and purchases that only Amos can supply are listed
+One trust decision, D10, remains open. Facts and purchases that only Amos can supply are listed
 under [Owner dependencies](#owner-dependencies).
 
 ## Constitution Check
@@ -75,19 +76,26 @@ under [Owner dependencies](#owner-dependencies).
 | II. Reproducibility and drift | One Ansible definition for rehearsal, apply and drift; pinned sources; preview hash bound to the decision; daily read-only comparison | Pass | Pass |
 | III. Least privilege and secrets | Separate accounts per role and environment; agents see only schemas and synthetic data; private inputs encrypted outside Git | Pass | Pass |
 | IV. Isolation and capacity | Separate daemons, file systems, networks and limits; tests that expect denial; allocation within 75% | Pass | Pass, subject to measured capacity |
-| V. Recovery and rebuild | Independent locked copies, restore tests and an eleven-item gate with separate destructive decision | Pass | Pass, subject to owner dependencies |
+| V. Recovery and rebuild | Independent locked copies, checks for every copy, restore tests and an eleven-item gate with separate destructive decision | Pass | Pass for design. **Reliance blocked** until D10 is decided |
 | VI. Operations | Outside monitoring, two alert destinations, bounded logs, named maintainers and runbooks | Pass | Pass, subject to service selection |
 | Roles and release boundary | Host enforces application, target and operation regardless of workflow content | Pass | Pass |
 
 No exception is requested.
 
-**Points for SecOps to confirm**
+**Revisions for independent review, not findings of compliance**
 
-1. GitHub's `actor_id` on a push to protected `main`, with a separate owner account, proves the
-   owner's merge. Previews and rollbacks use a hardware signature instead.
-2. Certificate renewal counts as part of the approved proxy configuration, not as a separate standing
-   automation grant.
-3. `Dockerfile`, dependencies and application tests stay outside the automation revision.
+1. A push identifies a run initiator, not the merger of each change. Require active owner-only
+   protection, verified bypass membership and [merge history](./contracts/release-authorization.md#owner-merge-evidence)
+   from a trusted commit. Protection gaps block deployment. No second approval for routine promotion.
+2. Require a separate [standing grant](./contracts/owner-records.md#grant-standing-authorization)
+   for certificate renewal. A one-time proxy change cannot authorize recurring work.
+3. Cover privileged workflows, helpers, tools and their pins in the automation revision. Keep app
+   inputs in merge review, never executing them in write or deployment jobs. The application must
+   align its contract and restrict OIDC to deployment callers and their called jobs (A3, A12–A14).
+4. D10 remains open. SecOps must assess the checker's identity, information exposure and whether
+   in-memory verification triggers the restored-copy cleanup rule. No assumption of an exemption.
+5. Check current capacity at admission and again before execution. Missing or blocked capacity
+   denies deployment independently of manual holds. This check does not authorize load shedding.
 
 ## Threat assessment
 
@@ -101,35 +109,38 @@ No exception is requested.
 | Owner's workstation compromised | PIN and touch for each signature; alert for each accepted record | Owner could be misled into signing |
 | Container escape in development | Rootless account, own file system, limits and network rules | Shared kernel vulnerability |
 | Host root compromised | Off-host locked backups, outside monitoring, rebuild on a new host | Full control of both environments until detected |
-| Compromised host reports false backup success | Weekly independent integrity check and restore tests | A missing or altered copy may go unnoticed for 7 days, unusable content for 90 days |
+| Compromised host reports false backup success | Checks of every copy outside the host, last-good age, weekly deeper check and restore tests | Well-formed false data; with option B also unreadable content until the next restore test, up to 90 days |
+| Backup checker broken or compromised | Read-only access, silence alert and weekly comparison by Amos | False `OK` for up to 7 days; with option A, disclosure of host backup content |
 | Backup storage account compromised | Compliance lock and client-side encryption | New uploads could be disrupted |
 | GitHub, registry or DNS unavailable | Fail closed; running versions stay up | No releases; recovery may miss its limit |
 
 ## Capacity assessment
 
-Proposed limits total 1.40 of 2 cores, 3.5 of 8 GiB and 40 of 93 GiB. That leaves 30%, 56% and 57%
-free. These are allocations on reported capacity, not measurements. Admission stays blocked until
-Amos supplies measured usable values. See [host-boundary.md](./contracts/host-boundary.md#resource-limits).
+Proposed allocations total 1.40 of 2 cores, 3.5 of 8 GiB and 40 of 93 GiB. They **already include** the
+operating system, proxy, verifier and backup. On paper this leaves 30%, 56% and 57% unallocated. It is an
+illustrative upper allocation on reported capacity, not measured or safe headroom. Admission stays
+blocked until Amos supplies usable values and the combined load test passes. See
+[host-boundary.md](./contracts/host-boundary.md#resource-limits).
 
-Ops proposed the following gates. They are **proposals for Amos's approval, not measurements**:
+The following gates include Ops feedback. They are **proposals for Amos's approval, not measurements**:
 
 | Area | Proposed gate | Contract |
 |---|---|---|
-| Reserve | At least 0.5 CPU, 2 GB memory and 25 GB disk free, nominally | [Admission](./contracts/host-boundary.md#proposed-admission-gates) |
-| Thresholds | Warn at 30% remaining or less; block below 25% | Same |
-| Load | 30 minutes of representative development load while production is running | Same |
-| Backup | Every 12 hours, kept 30 days, with independent integrity checks | [Recovery](./contracts/recovery.md#backup-format) |
-| Restore | Quarterly rehearsal, at most 90 days apart | [Recovery](./contracts/recovery.md#restore-test) |
-| Alerts | Outside outage notice in 10 minutes; backup failure in 30; escalation in 5 | [Operations](./contracts/operations.md#checks-and-alerts) |
-
-The proposed limits leave exactly 30% of CPU free, so CPU starts at the warning threshold.
+| Reserve | At least 0.5 CPU, 2 GB memory and 25 GB disk free, nominally; inodes by percentage | [Admission](./contracts/host-boundary.md#proposed-admission-gates) |
+| Thresholds | Warn at 30% remaining or less; block below 25%; no delay before either | [States](./contracts/host-boundary.md#runtime-states) |
+| Clearing | 28% to leave block and 33% to leave warning, each for 15 minutes | Same |
+| Load | 30 minutes of maximum mixed development load with production, backup, deployment and rollback | [Load test](./contracts/host-boundary.md#combined-load-test) |
+| Backup | Every 12 hours, kept 30 days; each copy checked within 60 minutes; last-good age at most 13 hours in normal operation | [Evidence](./contracts/recovery.md#evidence-for-each-copy) |
+| Weekly | Deeper check by Amos, independent of the checker | [Weekly check](./contracts/recovery.md#weekly-deeper-check) |
+| Restore | Every 90 days, after every recovery change, and no older than 30 days before destructive work | [Restore](./contracts/recovery.md#restore-test) |
+| Alerts | Outside outage notice in 10 minutes; backup failure or silence in 30; escalation in 5 | [Operations](./contracts/operations.md#checks-and-alerts) |
 
 ## Recovery approach
 
 Rebuild definitions from Git, private inputs from the owner's encrypted bundle, and ledger state
-from a locked backup at most 24 hours old. Applications are redeployed by digest. Failed or
-suspect hosts are preserved and replaced. A planned reinstall needs the full rebuild gate. See
-[recovery.md](./contracts/recovery.md).
+from a locked backup. The target is state at most 24 hours old, which is not demonstrated until D10 is
+resolved. Applications are redeployed by digest. Failed or suspect hosts are preserved and replaced. A
+planned reinstall needs the full rebuild gate. See [recovery.md](./contracts/recovery.md).
 
 ## Project Structure
 
@@ -165,7 +176,7 @@ src/softroad/
 ├── authz/                       # verifier, policy, claims, revision, ledger
 ├── records/                     # schemas, strict parsing, signature checks
 ├── ops/                         # stage, plan, apply, verify, drift, capacity
-└── recovery/                    # archive, restore, rebuild gate
+└── recovery/                    # archive, copy checks, restore, rebuild gate
 bin/                             # thin command entry points
 libexec/gate                     # SSH forced command
 schemas/                         # grants, decisions, inputs, evidence
@@ -173,7 +184,7 @@ docs/runbooks/
 tests/
 ├── unit/
 ├── contract/                    # synthetic issuer, repository and API
-├── replica/                     # isolation, capacity, routing, operations
+├── replica/                     # isolation, combined load, routing, operations
 └── recovery/
 .github/workflows/ci.yml         # read-only checks; no secrets or deployment
 ```
@@ -190,7 +201,8 @@ Each step is a reviewable change. Steps 1–6 need no live host and no real cred
 2. **Host definition**: base, accounts, network, proxy, runtimes and limits on a replica.
 3. **Release path**: gate, executor and synthetic releases across both targets.
 4. **Change control**: preview, apply, drift, holds and maintenance.
-5. **Recovery**: backup, restore, rebuild gate and disposable rebuild with synthetic storage.
+5. **Recovery**: backup, copy checks, deadlines, restore, rebuild gate and disposable rebuild with
+   synthetic storage. Build C3 only after Amos chooses option A.
 6. **Operations**: checks, alerts, runbooks, load and outage tests on replicas.
 7. **Application integration**: reviewed change in the application repository, then joint staging.
 8. **Owner readiness**: dependencies below, private inventory, real backup destination, timed recovery.
@@ -209,7 +221,7 @@ Each step is a reviewable change. Steps 1–6 need no live host and no real cred
 | FR-009 | Limits, admission, development suspension | Q5 |
 | FR-010, FR-011 | Verifier, grants, ledger | Q2, Q6 |
 | FR-012 | Holds and signed resume | Q6 |
-| FR-013, FR-014 | Data classification; locked archives | Q9 |
+| FR-013, FR-014 | Data classification; locked archives; evidence for each copy | Q9, Q11 |
 | FR-015 | Independent restore test | Q9, Q10 |
 | FR-016 | Rebuild gate | Q8 |
 | FR-017 | Outside checks and two destinations | Q11 |
@@ -232,16 +244,18 @@ Each step is a reviewable change. Steps 1–6 need no live host and no real cred
 | # | Needed from Amos | Blocks |
 |---|---|---|
 | D1 | Owner-only record of constitution adoption, specification targets and this plan | Reliance on any approval |
-| D2 | Two FIDO2 keys with PIN, and separate owner and agent GitHub accounts | Grants and releases |
+| D2 | Two PIN-protected FIDO2 keys, separate GitHub accounts, verified owner-only protection and trusted history baseline | Grants and releases |
 | D3 | Private inventory, usable capacity, disk layout and rescue access of the current VPS | Admission and rebuild |
-| D4 | Independent storage with compliance lock, write-only and read-only credentials | Reliance |
+| D4 | Independent storage with compliance lock and separate write, owner-read and checker identities | Reliance |
 | D5 | Outside monitoring service and two alert destinations | Production |
 | D6 | Disposable target and an alternative provider, including spending approval | Rebuild and recovery proof |
 | D7 | Review and merge of the application contract changes | Application tasks T024, T027–T032, T072–T074 |
 | D8 | Working DNS, DNSSEC and CAA for both names | Public exposure |
 | D9 | Acceptance or rejection of the remaining risks above, with review dates | Enablement |
+| D10 | **New trust decision**: backup checker account and option A or B, recorded by Amos after SecOps review | Reliance, any 24-hour recovery claim, and tasks for C3 |
 
-D1–D9 do not block the tasks stage after this plan is approved.
+D1–D9 do not block the tasks stage after this plan is approved. D10 should be decided with this plan. If it
+stays open, tasks may cover everything except C3.
 
 ## Complexity Tracking
 

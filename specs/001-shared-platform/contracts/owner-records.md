@@ -51,6 +51,10 @@ below are synthetic.
     "repository_id": 1001,
     "repository_owner_id": 2002,
     "owner_actor_id": 3003,
+    "trusted_main_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "owner_rule_id": 4004,
+    "owner_rule_updated_at": "2027-01-10T08:00:00Z",
+    "sole_owner_bypass_checked_at": "2027-01-10T08:30:00Z",
     "required_jobs": ["proto", "verify", "build", "publish", "test", "promote"]
   },
   "automation": {
@@ -84,7 +88,15 @@ Rules:
 with `schema: softroad.host-grant/v1`: job name, platform commit, unit hash, allowed inputs and
 targets, limits, stop conditions, disable command and `review_by`. Each unit checks its grant
 before running. An overdue review therefore stops backups too, which is why alerts start 14 days
-early. Certificate renewal is part of the approved proxy configuration, not a separate job.
+early. The off-host checker uses its own grant and identity, separate from the backup writer.
+
+Certificate renewal requires a distinct `softroad.host-grant/v1` for the pinned renewal job,
+issuer, approved names, challenge method, allowed output paths, retry limits and narrow proxy
+reload. Check on each run and before replacing a certificate. The job cannot change routing or DNS.
+Disable autonomous proxy renewal; use only explicitly supplied certificates. On missing, revoked,
+changed or expired authority, deny renewal, record and alert immediately, and keep serving the
+existing valid certificate. Never bypass validation or fall back to another origin. A current
+standing grant needs no per-renewal decision. Monitor expiry independently of the job.
 
 ## Decision (one-time authorization)
 

@@ -28,14 +28,20 @@ Each backup is one self-contained, encrypted archive. There is no shared reposit
 deduplication, so no later backup depends on an older object whose lock has expired. The state is
 small enough for this.
 
-1. Every 12 hours, take a consistent SQLite copy and collect the listed state.
-2. Write a manifest with schema, host ID, platform commit, ledger epoch, time, file sizes and
-   SHA-256 values.
-3. Pack and encrypt to the two offline `age` recovery keys. The host has only the public keys and
-   cannot decrypt earlier backups.
-4. Upload under `host/<host-id>/<UTC time>-<random>.tar.age` with a checksum. Report success only
-   after the storage service confirms the write.
-5. Report failure immediately. The outside monitor reports a missing success signal.
+1. Start at 00:00 and 12:00 UTC. Take a consistent SQLite copy and collect the listed state.
+2. Write a manifest with schema, host ID, platform commit, ledger epoch, snapshot start time, entry
+   counts, file sizes, SHA-256 values and the backup method fingerprint.
+3. Pack and encrypt to the approved public keys: two offline `age` recovery keys, and a separate
+   verification key only if Amos chooses option A in [the open decision](#open-decision-d10).
+4. Upload under `host/<host-id>/<UTC time>-<random>.tar.age` with a SHA-256 checksum that the storage
+   service verifies.
+5. After the archive is confirmed, upload a small receipt with slot, snapshot start, size, SHA-256 and
+   method fingerprint. An archive without a receipt is incomplete.
+6. Report failure at once. After a failure, retry after 15 and 30 minutes, then hourly until the next
+   slot. Every attempt takes a new snapshot and writes a new object.
+
+The **method fingerprint** covers the backup code, recipient list, data layout and storage settings.
+Amos approves a fingerprint only after a full restore test with it.
 
 Storage requirements:
 
@@ -43,36 +49,134 @@ Storage requirements:
 - S3-compatible storage with versioning and Object Lock in **compliance** mode, default 30 days;
 - a host credential limited to writing new objects under its own prefix. No read, delete, retention
   or bucket permission;
-- a separate owner-only read credential, never on the host, used for restores and the weekly check.
+- a separate owner-only read credential, never on the host, used for restores and the weekly check;
+- a third identity for the backup checker, subject to D10. It can list and read versions and locks under
+  `host/` only. It cannot write, delete, or read the private rebuild inputs.
+
+**The host never holds a recovery key, verification private key or storage read credential.**
 
 A write credential can still add a newer version or hide an object by name on some services. It
 cannot remove the locked version. Restore therefore lists **all versions**, ignores delete markers
 and checks the manifest.
 
-**Independent integrity check (proposed, weekly).** Amos runs it outside the VPS with the read
-credential, because a compromised host could report false success:
+## Evidence for each copy
 
-1. compare all object versions with the 12-hour schedule and the reported backups;
-2. download each new archive and compare it with the checksum held by the storage service;
-3. confirm that each lock lasts at least 30 days from creation.
+A weekly check cannot show that a usable copy from the last 24 hours exists. Every copy is therefore
+checked when it is made. Each level proves only what its row says.
 
-This check does not decrypt. An archive that was already unusable when it was uploaded is found only
-by the restore test, so the restore test remains the proof of recovery.
+| Level | Check | Where | Proves | Does not prove |
+|---|---|---|---|---|
+| C1 Produced | Database integrity check, complete manifest, archive reread before encryption, approved fingerprint | Host, every copy | The job completed on valid input | Anything, if the host is compromised |
+| C2 Stored | Archive and receipt exist; storage checksum and size match the receipt; compliance lock lasts at least 30 days from upload; upload time fits the snapshot time; approved fingerprint | Checker, every copy | The complete encrypted file is off the host and protected | That it can be decrypted or contains the right data |
+| C3 Readable | Decrypt this copy, verify the manifest, load the databases, run integrity checks and compare epoch, entry counts and newest sample time with the snapshot and the last good copy | Checker, every copy, **option A only** | This copy opens and contains current, loadable state | That the recovery keys open it, or that services can be rebuilt in time |
+| C4 Restored | [Full restore test](#restore-test) with a recovery key on an independent target | Owner, on schedule | The method, recovery key, services and recovery time work | Later copies, except through C1–C3 |
+
+- The newest **good copy** passed C1, C2 and C3 with an approved fingerprint. Failed, incomplete and
+  unchecked copies never count.
+- **Last-good age** is the current time minus that copy's snapshot start, not its upload time.
+- C2 and C3 rely partly on what the host reports. A compromised host can produce well-formed false
+  data. The locked older copies, the weekly check and C4 limit that risk but do not remove it.
+- `age` files do not show which keys can open them. In a local test, a copy made for the wrong recovery
+  key still opened with the verification key. The approved fingerprint catches a wrong configuration;
+  only C4 proves a recovery key.
+
+## Backup checker
+
+The checker is a small **scheduled job** outside the VPS. It uses an account that is independent of the
+VPS provider, GitHub and the storage writer. It must not be a second permanently running server, which
+the specification excludes. If only a server is suitable, the specification must be changed first.
+
+- It runs every 10 minutes under its own signed standing authorization, using the host-job format in
+  [owner-records.md](./owner-records.md#grant-standing-authorization). If that authorization expires,
+  the job stops and its silence raises an alert.
+- It sends `OK` to the outside monitor only if the last slot past its deadline has a good copy **and**
+  last-good age is at most 13 hours. Otherwise it sends `FAIL`. An unreadable store is `FAIL`.
+- Its signal address is unknown to the host. A success message from the host never resets the age.
+- With option A it treats every archive as hostile input: fixed size limits, no links or paths outside
+  the archive, and outbound access only to storage and the monitor. It decrypts in memory only, writes no
+  plaintext to disk and reports only times, counts and results.
+- It never changes, repairs or deletes a copy.
+
+### Deadlines
+
+Times are proposals. `T` is the slot start.
+
+| Time | Event |
+|---|---|
+| T | Snapshot starts |
+| T + 60 min | Deadline: a copy from this slot is good. Normal last-good age is therefore at most 13 h |
+| T + 75 min | `FAIL` delivered: up to 10 min until the next check and 5 min for delivery |
+| T + 85 min | Alert delivered if the checker itself is silent: the monitor waits 20 min for a signal |
+| T + 90 min | Latest permitted delivery under SC-007. About 10.5 h remain before a 24 h loss |
+| Age over 13 h | Planned changes and destructive work are blocked, see [exceptions](./operations.md#platform-change) |
+| Age 18 h | Urgent alert: 6 h remain |
+| Age 24 h | Alert that the recovery-point limit is missed. Record it as missed |
+
+A rejected copy alerts at once, even if a retry may replace it. The host retries only failures that it
+can see. If the checker rejects a copy, Amos follows the runbook and starts a new backup. **Retries
+matter:** if a whole slot is missed and the previous snapshot started on schedule, its age
+reaches 24 hours at the next slot start, and 25 hours at that slot's verification deadline.
+
+### Weekly deeper check
+
+At least every seven days, Amos checks the checker from his workstation with the owner-only read
+credential:
+
+1. compare all object versions with the schedule, the host's results and the checker's results;
+2. download every archive from the week and compare it with its receipt and the storage checksum;
+3. confirm that each lock lasts at least 30 days from upload;
+4. compare the fingerprint and recipient list with the approved platform commit;
+5. confirm that the monitor has no unexplained gap of more than 20 minutes.
+
+Any difference is a backup failure. This limits an undetected fault in the checker to about seven days.
+
+## Open decision D10
+
+The checker needs trust that no approved document grants yet. **Relying on the platform is blocked, and
+the 24-hour recovery point is reported as `not demonstrated`, until** Amos signs a `record` naming one
+option, SecOps has reviewed it and its failure tests pass.
+
+Both options need a new off-host account with automated read access to encrypted copies or their metadata.
+
+| | Option A: check each copy's content (recommended) | Option B: no automated decryption |
+|---|---|---|
+| New authority | An online verification key that can open host backups | None beyond the checker's storage access |
+| What it could expose | Grants, decisions, release history and operating evidence. No app data, credentials or private rebuild inputs | Object names, times and sizes; encrypted content if metadata access cannot be separated |
+| Each copy | C1, C2 and C3 | C1 and C2; C3 is `not run` |
+| 24-hour evidence | Age and readability as of the last successful check, not proof of recovery-key access | **Copy age only**. Usable content is inferred between restore tests |
+| Extra owner work | Rotate the key; include it in access reviews | Accept the remaining risk in a signed record with a review date |
+
+- The verification key is separate from both recovery keys, exists only in the checker's secret store
+  and never opens the private rebuild inputs. Adding, changing or removing it requires a new restore test.
+- With option B, "good copy" means C1 and C2 only. Every report must state that limit.
+- SecOps must confirm that the short in-memory check in option A is not a "restored copy" that needs a
+  cleanup authorization each time (FR-015). If it is, option A needs a constitution amendment.
+- Agents receive no checker account, key, result store or signal address.
 
 ### Expiry
 
 Nothing expires automatically. After the 30-day lock, Amos may delete old copies during a review:
 list the exact objects, sign a `destructive` decision, then delete. The tool refuses if the
-deletion would leave fewer than two copies with a successful test restore or would remove the
-newest copy. Extra storage is the accepted cost of never deleting the last usable copy.
+deletion would leave fewer than two copies with a successful test restore, would remove the newest
+good copy, or has no successful full restore test from the last 30 days. Extra storage is the accepted
+cost of never deleting the last usable copy.
 
 ## Restore test
 
-At least every 90 days (the proposed quarterly rehearsal), before first reliance, and after any change
-to keys, method or data layout:
+A full test is required:
+
+- before first reliance;
+- no more than 90 days after the last successful test (the proposed quarterly rehearsal);
+- after any change to keys, recipients, method, storage or data layout, before relying on new copies;
+- **no more than 30 days before** any wipe, reinstall or deletion of persistent data or backups. A final
+  backup made for that work must also be restored, see [R3](#rebuild-gate).
+
+If a test is overdue or failed, reliance lapses. Planned changes and destructive work stop until it passes,
+with the same [exceptions](./operations.md#platform-change).
 
 1. Start on a disposable target outside the VPS and its provider account.
-2. Fetch with the read credential. Decrypt with a recovery key that is not stored on the VPS.
+2. Fetch with the owner's read credential. Decrypt with an offline **recovery key**. The verification key
+   does not count.
 3. Verify the manifest and database integrity. Restore into a new ledger epoch with a global hold.
 4. Confirm that earlier grants and decisions are denied and that release history is readable.
 5. Run service, isolation and denial checks.
@@ -116,8 +220,8 @@ wipes, reinstalls or contacts the provider.
 |---|---|---|
 | R1 | Complete inventory of workloads, volumes, data, configuration and external dependencies. Every entry is classified as keep or accepted loss | Any change on the host |
 | R2 | Writes frozen and inventory reconciled after the freeze | Any resumed write; 2 hours |
-| R3 | Final off-host backup test-restored independently with workload checks, **or** a signed record that nothing needs to be kept and the loss is accepted | Any resumed write |
-| R4 | Rebuild of the exact commit and input hash on a disposable independent target; second run changes nothing | 30 days or any material change |
+| R3 | Final off-host backup passed every required per-copy check and was test-restored independently with workload checks, **or** a signed record that nothing needs to be kept and the loss is accepted | Any resumed write |
+| R4 | Rebuild of the exact commit and input hash on a disposable independent target; second run changes nothing. Full restore test passed with the current backup method | 30 days or any material change |
 | R5 | Provider console or rescue access tested without the host's own SSH or network configuration | 30 days or any access change |
 | R6 | Ordered runbook with checks, a named point of no return and measured step times | Any material change |
 | R7 | Fallback at an alternative provider rehearsed with the same commit | 30 days |
@@ -126,7 +230,8 @@ wipes, reinstalls or contacts the provider.
 | R10 | Signed go/no-go record covering the hash of R1–R9 | Any evidence change |
 | R11 | Separate signed `destructive` decision naming this host and operation | End of window |
 
-R3's loss acceptance replaces only the final data restore. All other items still apply.
+R3's loss acceptance replaces only the final data restore. All other items still apply, including the
+restore test of the backup method in R4, which may use synthetic state.
 
 ### Sequence
 
@@ -160,3 +265,14 @@ name at a rehearsal target.
 5. Restore after corrupting the newest copy, and with only the spare recovery key.
 6. Restore an older ledger and replay a grant and decision from before the backup.
 7. Fail before and after the point of no return and follow the matching path.
+8. Make each per-copy check fail separately: interrupted upload, missing receipt, changed or truncated
+   archive, short or missing lock, unapproved fingerprint, wrong recipient, damaged database, valid
+   archive with old content, falling entry count and unexpected epoch. No such copy may count as good.
+9. Stop the host job, the checker, storage access and the monitor signal, one at a time and without an
+   error message. Measure delivery against the deadlines. Repeat with an expired checker authorization.
+10. Let the host report success while its upload is missing. Last-good age must keep rising.
+11. Add an extra good copy between slots, then miss the next slot. The missed deadline must still alert.
+12. Advance the age to 13, 18 and 24 hours, including during a maintenance window.
+13. With the checker identity, try to write, delete, change a lock, read the private inputs and reach the
+    host. Search the host for recovery keys, verification keys and read credentials.
+14. Try destructive work with a restore test that is 31 days old, failed or made with another fingerprint.

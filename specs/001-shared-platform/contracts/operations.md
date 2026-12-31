@@ -20,6 +20,10 @@ Amos runs every step. A merge starts none of them.
 - Before changing SSH, firewall or network settings, keep the current owner session open, test the
   rescue path, and schedule an automatic return to the previous settings. Cancel that return only
   after a new owner login succeeds.
+- Before step 4, Amos confirms in the outside monitor that last-good age is at most 13 hours and that no
+  restore test is overdue. Exceptions are the first apply on a new host, a change needed to repair backup or
+  restore, and an urgent security fix for which Amos records the added risk in the decision. No exception
+  applies to destructive work.
 - One-time migrations store a completion marker and refuse to run again.
 - `softroad-apply` refuses to delete persistent data, volumes, backups or the last access path.
 
@@ -46,9 +50,11 @@ The host only sends signals, so silence is itself an alert.
 | Both origins: TLS, `/healthz`, expected version | Outside | 1 min | 3 consecutive failures |
 | Host heartbeat | Host → outside | 1 min | No signal for 3 min |
 | Unknown name serves no application | Outside | 1 day | Any content |
-| CPU, memory, disk, development file system | Host | 1 min | 30% free or less (warning); less than 25% (block) |
-| Backup result | Host → outside | 12 h | Failure at once; missing 15 min after deadline |
-| Independent backup integrity | Owner → outside | 7 days | Failure, or no result |
+| CPU (five-minute average), memory, and space and inodes per file system | Host | 1 min | 30% or less remaining: warning. Less than 25%: block. Both at the first evaluation, see [states](./host-boundary.md#runtime-states) |
+| Backup job result | Host → outside | Each attempt | Failure at once. Success never resets the age below |
+| Newest good copy | Checker → outside | 10 min | Rejected copy, missed deadline, age over 13 h, again at 18 h and 24 h, or no signal for 20 min |
+| Weekly deeper backup check | Owner → outside | 7 days | Failure, difference or no result |
+| Full restore test | Outside | 1 day | 14 days before the 90-day limit, then daily; failure at once |
 | Certificate expiry, both names | Outside | 1 day | Less than 21 days |
 | Drift | Host → outside | 1 day | Difference, failure, or missing after 2 h |
 | Release result, hold, accepted decision, `unknown` state | Host → outside | Event | Every denial after V4, failure or hold |
@@ -65,11 +71,17 @@ Alert rules:
   failed health checks, 30 minutes for failed or missed backups. Escalation does not extend them.
 - Each alert names the service, start time, impact and first action, with a link to the runbook. It
   contains no secrets, item data, container IDs or private addresses.
+- Backup alerts start at the first failure or missed deadline and do not depend on a message from the host
+  or checker. See [deadlines](./recovery.md#deadlines).
+- A capacity alert clears only under the [clearing rules](./host-boundary.md#runtime-states). A backup alert
+  clears only when a newer good copy exists.
 - Maintenance suppresses only named checks for a fixed window. Unresolved checks alert when it ends.
+  It never suppresses the 18-hour and 24-hour backup alerts.
 - Signal addresses are secrets. Store them in the private inputs.
 
-Amos selects the service. It must support 1-minute outside HTTPS checks, missing-signal alerts, two
-independent destinations and an export of delivery times. Test it before production.
+Amos selects the service. It must be independent of the backup checker and support 1-minute outside HTTPS
+checks, missing-signal alerts, two independent destinations and an export of delivery times. Test it
+before production.
 
 ## Logs and evidence
 
@@ -94,7 +106,9 @@ independent destinations and an export of delivery times. Test it before product
 | Debian 13 | Amos | Signed archive snapshot timestamp | Weekly review; one focused PR | Previous snapshot on a replica; rebuild if packages cannot be downgraded |
 | Docker Engine and Compose | Amos | Exact versions from Docker's signed repository | Weekly review | Reinstall previous exact versions |
 | Caddy | Amos | Exact release and checksum | Weekly review | Previous binary and configuration |
+| ACME client and reload helper | Amos | Exact version, checksum, unit and separate renewal grant | Weekly review; test lapse and failure alerts | Keep valid certificate; revert to reviewed tooling under a current grant |
 | Verifier and tools | Amos; agents propose changes | Platform commit | Pull request | Previous commit; grants must match |
+| Backup checker (after D10) | Amos; agents propose changes | Platform commit | Pull request; failure tests before use | Previous commit. Copies count as unchecked meanwhile |
 | Application image | Application repository | Digest | Application release | Signed rollback |
 
 Urgent security fixes use one focused PR, but still need SecOps review, the owner's merge and a
@@ -114,7 +128,8 @@ denial tests after changes to accounts, settings or credentials, before lifting 
 4. Record impact, timeline, cause if known, actions and follow-up without private data. Reconcile
    changes through review before lifting the hold.
 
-Required runbooks: total loss, failed release, failed update, backup failure, certificate failure,
+Required runbooks: total loss, failed release, failed update, backup failure, rejected copy, silent
+backup checker, last-good age over 18 hours, overdue restore test, certificate failure,
 DNS failure, capacity breach, unexplained drift, lost owner key, lost admin access, exposed secret,
 suspected compromise, planned rebuild.
 
@@ -125,6 +140,7 @@ suspected compromise, planned rebuild.
 3. Apply twice. Interrupt an apply and confirm that recovery is documented and repeatable.
 4. Introduce drift in an ordinary file and in a verifier file. Confirm report, block and no repair.
 5. Stop the test host, one origin, the monitor signal and one alert destination. Measure delivery.
-6. Fail and skip a backup. Use a certificate close to expiry.
+6. Run the backup failure tests in [recovery.md](./recovery.md#acceptance-tests), including every silent
+   failure. Use a certificate close to expiry.
 7. Generate more than 14 days and 1 GiB of synthetic logs.
 8. Lock out SSH with a bad change and confirm the automatic return.

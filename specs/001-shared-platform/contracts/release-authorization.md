@@ -85,8 +85,10 @@ check and reason go to the host journal and the owner alert.
 
 ## Automation revision
 
-The automation revision covers what runs with a credential or decides promotion. It does not
-change with ordinary application commits.
+The automation revision covers workflows and all helpers, tools and dependency pins used by jobs
+with write, OIDC or deployment authority. Include their transitive executable inputs under the
+approved paths or pin external tools by immutable reference there. Reject unknown or mutable
+privileged inputs. Ordinary application-only commits do not change the revision.
 
 ```sh
 git ls-tree -r -z --full-tree <commit> -- .github deploy scripts | sha256sum
@@ -98,8 +100,10 @@ git ls-tree -r -z --full-tree <commit> -- .github deploy scripts | sha256sum
 - The path list is fixed in the grant. Every workflow file named by the grant must exist. Symlinks
   and submodules under these paths are denied. An empty result is denied.
 - The verifier runs no hooks, checkout or repository code, and fetches only from the fixed URL.
-- `Dockerfile`, `package.json`, lockfiles and application tests are outside the revision. They run
-  without credentials and are covered by the owner's merge. Amos can add paths in a grant.
+- Application `Dockerfile`, dependencies, lockfiles, package scripts and tests outside these paths
+  are covered by owner merge review. They influence promotion; the main test job may have
+  `packages: read`. Never execute these inputs in write, OIDC or deployment jobs, including via
+  hooks or artifacts. Only pinned privileged tools handle those artifacts as data.
 - Git object IDs are SHA-1. The collision risk is accepted here because an attacker would also
   need an owner merge of the crafted content.
 
@@ -126,7 +130,7 @@ The verifier derives the operation from signed claims. Nothing else is accepted.
 
 | Operation | `event_name` | `workflow_ref` file | Targets | Owner decision |
 |---|---|---|---|---|
-| `release` | `push` | `ci.yml` | development, then production | The owner's merge, proven by `actor_id` |
+| `release` | `push` | `ci.yml` | development, then production | Verified owner merge history plus the owner's first-attempt run |
 | `preview` | `workflow_dispatch` | `preview.yml` | development | Signed `preview` record |
 | `redeploy` | `workflow_dispatch` | `deploy.yml` | either | Signed `redeploy` record |
 
@@ -150,12 +154,35 @@ has verified the grant.
 | V5 | Claims map to exactly one operation. `workflow_sha` equals `sha`. `job_workflow_sha` also equals it, and must be present for `release` and `preview` | `AUTH` |
 | V6 | The grant allows the derived operation, and no hold blocks it | `POLICY` or `HELD` |
 | V7 | Computed automation revision equals the grant | `POLICY` |
-| V8 | `git ls-remote` shows `main` at `sha` | `STALE` |
+| V8 | `git ls-remote` shows `main` at `sha`; owner merge evidence below is valid | `STALE` or `EVIDENCE` |
 | V9 | REST run record matches ID, path, event, commit and attempt. `actor` and `triggering_actor` are both the owner. The run was created after the last hold was lifted. For `release`, every job the grant requires concluded `success` | `EVIDENCE` |
 | V10 | Operation rules below | `EVIDENCE` or `STALE` |
-| V11 | Request limits and target disk reserve are within the grant | `POLICY` |
+| V11 | Grant limits and target disk reserve pass, and the trusted local capacity report for host and target is current (at most one minute old), complete and `OK` or `WARN` for every resource. Deny `BLOCK` or `UNKNOWN` for every operation | `POLICY` |
 | V12 | In one ledger transaction, record the authorization and consume the run, token ID and any owner decision | `REPLAY` |
-| V13 | Holding the target's execution lock, repeat V2, V6 and V8 immediately before starting the executor. For production, also repeat V10 | Class of the failed check |
+| V13 | Holding the target's execution lock, repeat V2, V6, V8 and V11 immediately before execution. Count this request once. For production, also repeat V10. On denial record `not_started` and keep the request consumed | Class of the failed check |
+
+### Owner merge evidence
+
+`actor_id` is the run initiator, not proof of who merged earlier changes. Apply these conditions
+also to the `main` workflow used by a preview or rollback, not to the unmerged preview content.
+
+1. Before grants, Amos verifies the trusted baseline, the effective `main-owner-only` update
+   restriction with himself as sole PR-only bypass, separate quality gates and denied agent merges.
+   The signed grant binds the baseline, rule ID, rule update time and owner check time. The check
+   must follow the rule revision and precede grant issue. Public rule responses do **not** establish
+   private bypass membership. Before membership or access changes, hold releases and invalidate old
+   evidence. Any protection gap or uncertain membership requires owner investigation, review of all
+   intervening changes and fresh grants; never silently advance the baseline.
+2. At each V8, check effective public rules for `main` and the named rule's active status, ID,
+   update restriction and unchanged timestamp. Require the separate PR review gate and linear history.
+   Deny on missing or conflicting evidence. No administrator or repository token on the verifier.
+3. Walk single-parent history from `sha` back to `trusted_main_sha` using a separate bounded
+   history fetch, not V7's shallow fetch. For each commit after the baseline, require one matching
+   merged PR into this repository's `main` with that exact `merge_commit_sha` and `merged_by.id`
+   equal to the granted owner ID. Use GitHub's associated-PR list and individual PR record, not Git
+   authorship. Allow squash merges only. Reject direct pushes, gaps, ambiguous matches, non-owner
+   merges and incomplete or rate-limited history. A later owner merge cannot cure a failed check.
+   An automatic release must advance beyond the baseline. Do not release a bootstrap commit.
 
 `run_attempt` matters: GitHub runs a re-run with the privileges of the original actor, so a
 contributor's re-run of Amos's run would otherwise carry his `actor_id`.
@@ -255,3 +282,8 @@ to the live version, and one ledger or journal record.
 9. Make each remote source time out, return an error, rate-limit or return malformed data.
 10. Kill the runner, verifier and executor during a deployment. Verify the recorded result and hold.
 11. Expire and revoke a grant between the development and production steps.
+12. Deny an owner push after a non-owner merge, missing or ambiguous PR attribution, a disconnected
+    baseline, a changed or disabled owner rule, and missing or expired owner evidence. Repeat the
+    protection checks after authorization but before execution.
+13. Inject `BLOCK`, `UNKNOWN` and stale or missing capacity at V11 and V13 for every operation.
+    Confirm that an otherwise valid `WARN` can proceed, and recovery cannot replay a denial.

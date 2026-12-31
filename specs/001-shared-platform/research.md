@@ -1,8 +1,8 @@
 # Research: Shared Softroad application platform
 
-**Date**: 2026-12-30 | **Plan**: [plan.md](./plan.md)
+**Date**: 2026-12-30, R7, R13 and R14 revised 2026-12-31 | **Plan**: [plan.md](./plan.md)
 
-Sources were read on this date. "Tested" means a local check with synthetic data and throwaway keys.
+Sources were read on these dates. "Tested" means a local check with synthetic data and throwaway keys.
 Nothing was tested on the VPS. Versions are the planning baseline; implementation locks exact
 versions and checksums.
 
@@ -100,14 +100,17 @@ versions and checksums.
   systemd and delegated controllers ([rootless documentation][rootless]).
 - **Important detail**: Containers write files under subordinate user IDs. A normal user quota would
   miss them, so a separate file system is required.
+- **Important detail**: Docker Engine 29 uses the containerd image store on new installations and keeps
+  compressed and unpacked layers ([image store][images]). Disk limits must count both for every image.
 - **Alternatives considered**: *One shared daemon* joins both environments. *Podman* fits systemd well
   but would require new application deployment tooling. *Virtual machines* isolate better but use
   too much of an 8 GB host and may not be supported by the provider.
 
 ## R8 — Web entry
 
-- **Decision**: Caddy with fixed host rules, automatic certificates, no cache and no access log.
-- **Rationale**: Small configuration for two names, with certificate renewal included. Debian 13's
+- **Decision**: Caddy with fixed host rules, explicit certificate files, no autonomous certificate
+  management, no cache and no access log. A separately granted, pinned ACME job renews certificates.
+- **Rationale**: Renewal must stop independently of serving the current certificate. Debian 13's
   own package is 2.6; use an exact current upstream release (2.11.9 on this date) with checksum.
 - **Alternatives considered**: *nginx with a certificate client* has more parts to renew and monitor.
   *Traefik* normally discovers containers through a Docker socket, which this design does not expose.
@@ -139,11 +142,14 @@ versions and checksums.
 
 ## R11 — GitHub availability and limits
 
-- **Decision**: Read refs and commits through anonymous Git, and use the REST API only for run, job
-  and PR records. Deny when evidence is unavailable.
+- **Decision**: Read refs and commits through anonymous Git. Use public REST records for rules,
+  runs, jobs and merged PRs. The owner checks nonpublic bypass membership when issuing the grant
+  and before access changes. A run initiator cannot vouch for earlier commits.
 - **Rationale**: Unauthenticated REST access is limited to 60 requests per hour per address
-  ([rate limits][rate]). The expected maximum is four calls per request, after local and token
-  checks. No GitHub credential is stored on the host.
+  ([rate limits][rate]). Count both target checks, repeated rule checks, pagination and intervening
+  commits; cost grows with history. Reuse only verified immutable merge facts in the same grant
+  and epoch, never current protection state. Deny on missing evidence or exhausted budget. Measure
+  request use in staging before enablement. No GitHub credential is stored on the host.
 - **Trade-off**: A GitHub outage stops releases and rollbacks, but not the running applications. If
   measured use approaches the limit, a read-only public-data token needs a separate review.
 
@@ -156,6 +162,35 @@ versions and checksums.
   offers a safer return path and less downtime, but needs temporary extra spending. Amos can choose
   it without changing the verifier or backup design.
 
+## R13 — Evidence for each backup copy
+
+- **Decision**: Check every copy outside the host, measure the age of the newest good copy, and alert on
+  silence. Keep the weekly check as control of the checker, and the full restore as proof of recovery.
+- **Rationale**: Weekly evidence may be seven days old and cannot show a 24-hour recovery point. With
+  12-hour slots, normal age reaches 13 hours at the deadline. A missed slot without retries reaches 25.
+- **Tested** on 2026-12-31 with synthetic data, throwaway keys and the `pyrage` implementation of the
+  [`age` format][age]: changed and truncated files failed to open, and a database could be loaded and checked
+  in memory. A file made for a wrong recovery key still opened with a separate verification key, and its
+  header did not show the recipients. Verification-key checks therefore do not prove a recovery key.
+- **Important detail**: Checksums prove that the stored file equals the uploaded file. They say nothing
+  about its content. Only decryption can test that.
+- **Alternatives considered**: *A recovery key or read access on the host* breaks independence after a
+  compromise. *Host-reported success alone* cannot be trusted. *Manual decryption of every copy* needs Amos
+  twice a day. *A scheduled GitHub job* shares a failure and trust boundary with releases. *A temporary
+  extra key on the host* could test encryption, but would still depend on the host's own report.
+- **Open to Amos**: [D10](./contracts/recovery.md#open-decision-d10), because this adds an off-host identity
+  and, in option A, an online key. Reliance is blocked until it is decided.
+
+## R14 — Capacity signals
+
+- **Decision**: Enter warning and block states at the first evaluation; delay only clearing. Use the
+  five-minute CPU average from SC-004, and check both space and inodes per file system.
+- **Rationale**: Waiting before a warning would hide a used reserve. Waiting before clearing prevents
+  repeated alerts around a limit. [Free space and inodes][statvfs] have separate values for unprivileged
+  users, which avoids counting reserved blocks.
+- **Trade-off**: The specification warns below 30%. Ops asked for 30% or less, which is slightly stricter.
+  Clearing values of 28% and 33% for 15 minutes are proposals.
+
 ## Checks to complete during implementation
 
 These are test obligations, not open design choices:
@@ -165,7 +200,9 @@ These are test obligations, not open design choices:
 - confirm that container logs reach the host journal and follow its retention limits;
 - confirm file-system and cgroup limits on the selected VPS kernel;
 - confirm storage credential restrictions with the chosen provider;
-- measure memory use of both daemons and image overlap.
+- measure memory use of both daemons, and image space and inodes during deployment and rollback;
+- confirm that the chosen storage can separate metadata, read and write access, and that the checker's
+  service can run every 10 minutes and keep decrypted data in memory only.
 
 [oidc]: https://docs.github.com/en/actions/reference/security/oidc
 [issuer]: https://token.actions.githubusercontent.com/.well-known/openid-configuration
@@ -176,4 +213,7 @@ These are test obligations, not open design choices:
 [debian]: https://www.debian.org/releases/stable/
 [rootless]: https://docs.docker.com/engine/security/rootless/tips/
 [b2]: https://www.backblaze.com/docs/cloud-storage-configure-immutable-storage-for-reseller-and-msp-customers
+[images]: https://docs.docker.com/engine/storage/containerd/
+[age]: https://github.com/C2SP/C2SP/blob/main/age.md
+[statvfs]: https://man7.org/linux/man-pages/man3/statvfs.3.html
 [rate]: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api

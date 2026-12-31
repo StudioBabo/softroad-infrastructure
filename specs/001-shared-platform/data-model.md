@@ -14,7 +14,9 @@ Workload 1──2 Environment 1──n Release entry n──1 Run evidence
                   └──0..n Hold ──1 Decision (resume)
 
 Platform commit 1──n Platform change ──1 Decision (platform-change)
-Host 1──1 Ledger epoch        Host 1──n Recovery point 1──n Restore test
+Host 1──1 Ledger epoch        Host 1──n Resource state
+Host 1──n Backup slot 1──n Recovery point 1──n Copy check
+                                  └──0..n Restore test
 Rebuild evidence set ──1 Decision (record: go/no-go) ──1 Decision (destructive)
 ```
 
@@ -52,6 +54,10 @@ signed ──submit──> active ──review_by passed──> expired
 ```
 
 Only `active` permits a request. No state leads back to `active`; Amos issues a new grant.
+The grant binds a trusted `main` baseline and the owner's check of the sole bypass actor to the
+repository, owner rule ID and revision. A protection gap invalidates this evidence. Cache verified
+merge facts only by repository, grant serial, target, epoch and commit, never as a substitute for
+current rule or capacity checks. Host jobs such as certificate renewal use separate scoped grants.
 
 ## Decision
 
@@ -119,16 +125,63 @@ staged → previewed → authorized → applying → verifying → complete
               any mismatch or failure ──> stopped (owner decides next step)
 ```
 
+## Resource state
+
+One per resource: CPU, memory, and space and inodes for each file system. Rules are in
+[host-boundary.md](./contracts/host-boundary.md#runtime-states).
+
+| Field | Rule |
+|---|---|
+| `usable`, `remaining` | Integers. CPU `remaining` uses the five-minute average |
+| `state` | `OK`, `WARN`, `BLOCK` or `UNKNOWN` |
+| `entered_at`, `clear_count` | `clear_count` returns to 0 after any value below the clearing limit or any gap |
+
+```text
+OK ──30% or less──> WARN ──less than 25%──> BLOCK      (first evaluation; OK may go straight to BLOCK)
+OK <──33% or more, 15 in a row── WARN <──28% or more, 15 in a row── BLOCK
+any ──missing or invalid sample──> UNKNOWN ──valid samples──> worse of previous and measured state
+```
+
+## Backup slot
+
+| Field | Rule |
+|---|---|
+| `slot` | 00:00 or 12:00 UTC |
+| `deadline` | `slot` plus 60 minutes |
+| `attempts` | One recovery point per upload; an attempt never overwrites another |
+| `result` | `pending`, `good` or `missed`. A copy that becomes good later updates last-good age but does not erase `missed` |
+
 ## Recovery point
 
 | Field | Rule |
 |---|---|
-| `object`, `version_id`, `created_at` | From storage, checked against the manifest |
-| `platform_commit`, `ledger_epoch`, `sha256` | From the manifest |
-| `locked_until` | At least 30 days after creation |
-| `status` | `written`, `integrity-checked`, `restore-tested`, `corrupt`, `deleted by decision` |
+| `object`, `version_id`, `uploaded_at` | From storage |
+| `snapshot_at` | From the receipt; compared with `uploaded_at` and, in C3, with the manifest and content |
+| `platform_commit`, `ledger_epoch` | From the manifest |
+| `sha256`, `size`, `method_fingerprint` | From the receipt; compared with storage and the approved value |
+| `locked_until` | At least 30 days after upload |
+| `checks` | C1 reported by the host; C2 and C3 by the checker; each `passed`, `failed` or `not run` |
+| `status` | See below |
 
-The newest copy and two restore-tested copies can never be deleted.
+```text
+uploaded ──receipt and every required check passed──> good ──full restore passed──> restore-tested
+    ├──no receipt by the deadline──> incomplete
+    └──any check failed────────────> rejected
+good or restore-tested ──later damage or failed restore──> rejected
+any ──separate destructive decision──> deleted
+```
+
+- Required checks are C1–C3 with option A and C1–C2 with option B. Until
+  [D10](./contracts/recovery.md#open-decision-d10) is decided, no copy may be `good` for live reliance.
+- `last_good_age` is now minus the `snapshot_at` of the newest `good` or `restore-tested` copy. With no such
+  copy it is `unknown`, which alerts and blocks like an exceeded limit.
+- The newest good copy and two restore-tested copies can never be deleted.
+
+## Restore test
+
+`recovery_point`, `method_fingerprint`, `recovery_key` (primary or spare), target, copy age, elapsed time,
+service and isolation results, `passed_at`. It expires after 90 days, after 30 days as evidence for destructive
+work, and at once when the method fingerprint changes.
 
 ## Evidence record
 
